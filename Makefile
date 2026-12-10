@@ -5,11 +5,6 @@ dist-package:
 	pnpm exec vite build
 
 dist-dts:
-	# https://www.typescriptlang.org/docs/handbook/compiler-options.html
-	pnpm --package=typescript dlx tsc src/index.js \
-	  --allowJS \
-		--declaration \
-		--emitDeclarationOnly \
-		--outDir '@types' \
-		--lib 'esnext,dom'
+	# Keep TypeScript 6 until TypeScript 7 preserves JSDoc private declarations.
+	pnpm --package=typescript@6.0.3 dlx tsc --project tsconfig.types.json
 	mv @types/index.d.ts @types/winkblue.d.mts

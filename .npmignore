@@ -3,7 +3,7 @@
 
 eslint.config.js
 vite.config.js
-tsconfig.json
+tsconfig*.json
 Makefile
 
 docs/

@@ -1,21 +1,17 @@
 {
   "compilerOptions": {
-    "lib": ["ESNext", "Dom"],
-    "module": "esnext",
-    "target": "esnext",
-    "moduleResolution": "bundler",
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM"],
     "moduleDetection": "force",
-    "allowImportingTsExtensions": true,
-    "emitDeclarationOnly": true,
-    "declaration": true,
-    "composite": true,
-    "strict": true,
-    "downlevelIteration": true,
-    "skipLibCheck": true,
-    "allowSyntheticDefaultImports": true,
-    "forceConsistentCasingInFileNames": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
     "allowJs": true,
-    "checkJs": true
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true
   },
-  "exclude": ["dist"]
+  "include": ["src", "tests", "*.config.js", "@types"],
+  "exclude": ["dist", "node_modules"]
 }

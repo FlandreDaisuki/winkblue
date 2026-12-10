@@ -1,0 +1,12 @@
+services:
+  e2e:
+    image: ghcr.io/puppeteer/puppeteer:26.1.0
+    init: true
+    working_dir: /home/pptruser/project
+    network_mode: none
+    shm_size: 1gb
+    volumes:
+      - .:/home/pptruser/project:ro
+      # Use the Puppeteer package supplied by the image.
+      - /home/pptruser/project/node_modules
+    command: ["node", "--test", "--test-reporter=spec", "--test-timeout=60000", "tests/e2e.test.mjs"]

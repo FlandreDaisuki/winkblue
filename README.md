@@ -91,6 +91,22 @@ winkblue.options.forgetHiddenElement = true;
 5. [blink](https://flandredaisuki.github.io/winkblue/play/blink)
 6. [scattergun](https://flandredaisuki.github.io/winkblue/play/scattergun)
 
+## Local browser tests
+
+Run this command from the project directory:
+
+```sh
+docker compose run --rm e2e
+```
+
+Docker supplies Node.js, Puppeteer, and Chrome for Testing.
+The tests load `src/index.js` through local HTTP and use the browser's native
+`MutationObserver`. The container has no external network access.
+You do not need to install Node.js or project packages on the host.
+
+Tests marked TODO run against known defects. Their failures do not fail the command.
+Other test failures return a non-zero exit code.
+
 ## LICENSE
 
 [ISC](LICENSE)

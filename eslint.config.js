@@ -1,5 +1,9 @@
 import flandre from '@flandredaisuki/eslint-config';
 
-export default flandre({
-  ignores: ['dist'],
-});
+/** @type {((typeof flandre.preset)[number] | { ignores: string[] })[]} */
+const config = [
+  { ignores: ['dist'] },
+  ...flandre.preset,
+];
+
+export default config;

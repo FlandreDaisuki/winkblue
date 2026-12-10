@@ -4,7 +4,7 @@ export default {
     lib: {
       entry: 'src/index.js',
     },
-    rollupOptions: {
+    rolldownOptions: {
       output: [{
         format: 'umd',
         name: 'Winkblue',

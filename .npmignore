@@ -8,3 +8,6 @@ Makefile
 
 docs/
 src/
+
+compose.yaml
+tests/

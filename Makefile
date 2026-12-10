@@ -13,8 +13,3 @@ dist-dts:
 		--outDir '@types' \
 		--lib 'esnext,dom'
 	mv @types/index.d.ts @types/winkblue.d.mts
-
-release-and-publish:
-	pnpm exec bumpp
-	pnpm exec vite build
-	pnpm publish

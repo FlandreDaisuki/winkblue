@@ -354,11 +354,12 @@ test('keeps 100001 matching elements deduplicated on later mutations', async () 
   assert.equal(count, 100001);
 });
 
-async function createMemoryProbe() {
-  await page.evaluate(() => {
+async function createMemoryProbe(forgetHiddenElement = false) {
+  await page.evaluate((forgetHiddenElement) => {
     window.memoryRefs = [];
     window.memoryCalls = 0;
     window.memoryInstance = new window.Winkblue();
+    window.memoryInstance.option.forgetHiddenElement = forgetHiddenElement;
     window.memoryInstance.on('.memory-node', () => { window.memoryCalls++; });
     const root = document.createElement('div');
     root.id = 'memory-root';
@@ -369,7 +370,7 @@ async function createMemoryProbe() {
       root.append(element);
     }
     document.body.append(root);
-  });
+  }, forgetHiddenElement);
   await page.waitForFunction(() => window.memoryCalls === 256);
   await page.evaluate(async () => {
     const root = document.getElementById('memory-root');
@@ -401,14 +402,14 @@ test('reset releases removed elements after full garbage collection', async (t) 
   assert.equal(afterReset, 0);
 });
 
-test('an active subscription permits collection of removed elements', {
-  todo: 'P1: replace strong element history with weak references',
-}, async (t) => {
-  await createMemoryProbe();
-  const retained = await countRetainedElements();
-  t.diagnostic('Retained detached elements after full GC: ' + retained);
-  assert.equal(retained, 0);
-});
+for (const forgetHiddenElement of [false, true]) {
+  test(`an active subscription permits collection of removed elements (forgetHiddenElement=${forgetHiddenElement})`, async (t) => {
+    await createMemoryProbe(forgetHiddenElement);
+    const retained = await countRetainedElements();
+    t.diagnostic(`Retained detached elements after full GC: ${retained}`);
+    assert.equal(retained, 0);
+  });
+}
 
 for (const method of ['off', 'reset']) {
   test(method + ' cancels callbacks that are already queued', {

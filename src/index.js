@@ -21,9 +21,9 @@ export class Winkblue {
    * @param {(el: Element) => any} cb
    */
   on(selector, cb) {
-    const visitedElSet = new Set();
+    let visitedElSet = new WeakSet();
     const mo = new MutationObserver(() => {
-      const visitingEls = Array.from(document.querySelectorAll(selector));
+      const visitingEls = document.querySelectorAll(selector);
 
       for (const el of visitingEls) {
         if (el && !visitedElSet.has(el)) {
@@ -33,11 +33,7 @@ export class Winkblue {
       }
 
       if (this.option.forgetHiddenElement) {
-        for (const el of visitedElSet) {
-          if (!visitingEls.includes(el)) {
-            visitedElSet.delete(el);
-          }
-        }
+        visitedElSet = new WeakSet(visitingEls);
       }
     });
     mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true });

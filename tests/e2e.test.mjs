@@ -12,6 +12,7 @@ import puppeteer from 'puppeteer';
  * @property {(selector: string, label: string, instance?: import('../src/index.js').Winkblue) => void} watch
  * @property {() => Promise<void>} nextTask
  * @property {number} largeCount
+ * @property {number} largeCompletedAt
  * @property {WeakRef<Element>[]} memoryRefs
  * @property {number} memoryCalls
  * @property {import('../src/index.js').Winkblue} memoryInstance
@@ -298,8 +299,9 @@ test('off removes one callback or all callbacks for a selector', async () => {
     const second = element => window.calls.push('second:' + element.id);
     window.winkblue.on('.target', first);
     window.winkblue.on('.target', second);
-    window.winkblue.off('.target', first);
     document.body.innerHTML = '<div id="one" class="target"></div>';
+    await Promise.resolve();
+    window.winkblue.off('.target', first);
     await window.nextTask();
     window.winkblue.off('.target');
     document.body.insertAdjacentHTML('beforeend', '<div id="two" class="target"></div>');
@@ -327,10 +329,14 @@ test('reset stops all selectors and allows new subscriptions', async () => {
   assert.deepEqual(calls, ['a:one', 'b:two', 'new:three']);
 });
 
-test('keeps 100001 matching elements deduplicated on later mutations', async () => {
-  await page.evaluate(() => {
+test('keeps 100001 matching elements deduplicated on later mutations', async (t) => {
+  const batch = await page.evaluate(async () => {
     window.largeCount = 0;
-    window.winkblue.on('.large', () => { window.largeCount++; });
+    window.largeCompletedAt = 0;
+    window.winkblue.on('.large', () => {
+      window.largeCount++;
+      if (window.largeCount === 100001) { window.largeCompletedAt = performance.now(); }
+    });
     const root = document.createElement('div');
     root.id = 'large-root';
     root.hidden = true;
@@ -341,9 +347,14 @@ test('keeps 100001 matching elements deduplicated on later mutations', async () 
       fragment.append(element);
     }
     root.append(fragment);
+    const started = performance.now();
     document.body.append(root);
+    await Promise.resolve();
+    return { started, peakPending: 100001 - window.largeCount };
   });
   await page.waitForFunction(() => window.largeCount === 100001);
+  const duration = await page.evaluate((started) => window.largeCompletedAt - started, batch.started);
+  t.diagnostic(`Peak pending callbacks: ${batch.peakPending}; callback completion time: ${duration.toFixed(1)} ms`);
   const count = await page.evaluate(async () => {
     const element = document.querySelector('#large-root > .large');
     if (!element) { throw new Error('Missing large test element.'); }
@@ -358,9 +369,11 @@ async function createMemoryProbe(forgetHiddenElement = false) {
   await page.evaluate((forgetHiddenElement) => {
     window.memoryRefs = [];
     window.memoryCalls = 0;
-    window.memoryInstance = new window.Winkblue();
+    if (!window.memoryInstance) {
+      window.memoryInstance = new window.Winkblue();
+      window.memoryInstance.on('.memory-node', () => { window.memoryCalls++; });
+    }
     window.memoryInstance.option.forgetHiddenElement = forgetHiddenElement;
-    window.memoryInstance.on('.memory-node', () => { window.memoryCalls++; });
     const root = document.createElement('div');
     root.id = 'memory-root';
     for (let i = 0; i < 256; i++) {
@@ -404,17 +417,196 @@ test('reset releases removed elements after full garbage collection', async (t) 
 
 for (const forgetHiddenElement of [false, true]) {
   test(`an active subscription permits collection of removed elements (forgetHiddenElement=${forgetHiddenElement})`, async (t) => {
-    await createMemoryProbe(forgetHiddenElement);
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      await createMemoryProbe(forgetHiddenElement);
+      const retained = await countRetainedElements();
+      t.diagnostic(`Cycle ${cycle}: retained detached elements after full GC: ${retained}`);
+      assert.equal(retained, 0);
+    }
+  });
+}
+
+test('callback queue uses one pending timer and keeps callback order', async () => {
+  const result = await page.evaluate(async () => {
+    /** @type {Window} */
+    const browserWindow = window;
+    const nativeSetTimeout = browserWindow.setTimeout;
+    let pendingTimers = 0;
+    let peakTimers = 0;
+    browserWindow.setTimeout = (handler, delay, ...args) => {
+      pendingTimers++;
+      peakTimers = Math.max(peakTimers, pendingTimers);
+      return nativeSetTimeout(() => {
+        pendingTimers--;
+        if (typeof handler !== 'function') { throw new Error('Expected a timer callback.'); }
+        handler(...args);
+      }, delay);
+    };
+
+    const instance = new window.Winkblue();
+    /** @type {string[]} */
+    const calls = [];
+    /** @type {Promise<void>} */
+    const done = new Promise((resolve) => {
+      instance.on('.queued', (element) => {
+        calls.push(element.id);
+        if (calls.length === 1000) { resolve(); }
+      });
+    });
+    const root = document.createElement('div');
+    for (let i = 0; i < 1000; i++) {
+      const element = document.createElement('span');
+      element.className = 'queued';
+      element.id = String(i);
+      root.append(element);
+    }
+    document.body.append(root);
+    await done;
+    browserWindow.setTimeout = nativeSetTimeout;
+    instance.reset();
+    return { calls, peakTimers };
+  });
+  assert.deepEqual(result.calls, Array.from({ length: 1000 }, (_, index) => String(index)));
+  assert.equal(result.peakTimers, 1);
+});
+
+test('callback queue keeps order across notifications and yields to another subscription', async () => {
+  const calls = await page.evaluate(async () => {
+    const instance = new window.Winkblue();
+    /** @type {string[]} */
+    const calls = [];
+    /** @type {Promise<void>} */
+    const done = new Promise((resolve) => {
+      instance.on('.slow', (element) => {
+        calls.push(element.id);
+        if (element.id === 'slow-one') {
+          document.body.insertAdjacentHTML('beforeend', '<div id="slow-three" class="slow"></div>');
+        }
+        const deadline = performance.now() + 12;
+        while (performance.now() < deadline) { /* Keep this callback busy. */ }
+        if (calls.length === 4) { resolve(); }
+      });
+      instance.on('.fast', () => {
+        calls.push('fast');
+        if (calls.length === 4) { resolve(); }
+      });
+    });
+    document.body.innerHTML = '<div id="slow-one" class="slow"></div>'
+      + '<div id="slow-two" class="slow"></div><div class="fast"></div>';
+    await done;
+    instance.reset();
+    return calls;
+  });
+  assert.deepEqual(calls, ['slow-one', 'fast', 'slow-two', 'slow-three']);
+});
+
+test('callback queue does not await callback promises', async () => {
+  const result = await page.evaluate(async () => {
+    const instance = new window.Winkblue();
+    /** @type {string[]} */
+    const calls = [];
+    let releaseSlow = () => {};
+    let finishFast = () => {};
+    /** @type {Promise<void>} */
+    const gate = new Promise((resolve) => { releaseSlow = resolve; });
+    /** @type {Promise<void>} */
+    const fastDone = new Promise((resolve) => { finishFast = resolve; });
+    instance.on('.queued', async (element) => {
+      calls.push(element.id);
+      if (element.id === 'slow') {
+        await gate;
+        calls.push('slow:done');
+      }
+      else {
+        finishFast();
+      }
+    });
+    document.body.innerHTML = '<div id="slow" class="queued"></div><div id="fast" class="queued"></div>';
+    await fastDone;
+    const beforeRelease = calls.slice();
+    releaseSlow();
+    await gate;
+    instance.reset();
+    return { beforeRelease, calls };
+  });
+  assert.deepEqual(result, {
+    beforeRelease: ['slow', 'fast'],
+    calls: ['slow', 'fast', 'slow:done'],
+  });
+});
+
+test('callback queue reports an error and continues with later callbacks', async () => {
+  const calls = await page.evaluate(async () => {
+    const instance = new window.Winkblue();
+    /** @type {string[]} */
+    const calls = [];
+    /** @type {Promise<void>} */
+    const done = new Promise((resolve) => {
+      instance.on('.queued', (element) => {
+        calls.push(element.id);
+        if (element.id === 'first') { throw new Error('Queue callback failure'); }
+        resolve();
+      });
+    });
+    document.body.innerHTML = '<div id="first" class="queued"></div><div id="second" class="queued"></div>';
+    await done;
+    instance.reset();
+    return calls;
+  });
+  assert.deepEqual(calls, ['first', 'second']);
+  assert.equal(pageErrors.length, 1);
+  assert.match(pageErrors[0], /Queue callback failure$/);
+  pageErrors.length = 0;
+});
+
+for (const method of ['off', 'reset']) {
+  test(`callback queue stops when ${method} is called inside a callback`, async () => {
+    const calls = await page.evaluate(async (method) => {
+      const instance = new window.Winkblue();
+      /** @type {string[]} */
+      const calls = [];
+      instance.on('.queued', (element) => {
+        calls.push(element.id);
+        if (method === 'off') { instance.off('.queued'); }
+        else { instance.reset(); }
+      });
+      document.body.innerHTML = '<div id="first" class="queued"></div><div id="second" class="queued"></div>';
+      await window.nextTask();
+      return calls;
+    }, method);
+    assert.deepEqual(calls, ['first']);
+  });
+
+  test(`${method} releases pending callback elements after garbage collection`, async (t) => {
+    const calls = await page.evaluate(async (method) => {
+      window.memoryRefs = [];
+      window.memoryCalls = 0;
+      window.memoryInstance = new window.Winkblue();
+      window.memoryInstance.on('.queued', () => { window.memoryCalls++; });
+      const root = document.createElement('div');
+      for (let i = 0; i < 256; i++) {
+        const element = document.createElement('span');
+        element.className = 'queued';
+        window.memoryRefs.push(new WeakRef(element));
+        root.append(element);
+      }
+      document.body.append(root);
+      await Promise.resolve();
+      root.remove();
+      if (method === 'off') { window.memoryInstance.off('.queued'); }
+      else { window.memoryInstance.reset(); }
+      await window.nextTask();
+      return window.memoryCalls;
+    }, method);
+    assert.equal(calls, 0);
     const retained = await countRetainedElements();
-    t.diagnostic(`Retained detached elements after full GC: ${retained}`);
+    t.diagnostic(`Retained cancelled callback elements after full GC: ${retained}`);
     assert.equal(retained, 0);
   });
 }
 
 for (const method of ['off', 'reset']) {
-  test(method + ' cancels callbacks that are already queued', {
-    todo: 'P1: cancel pending callback timers and release their element references',
-  }, async () => {
+  test(`${method} cancels callbacks that are already queued`, async () => {
     const calls = await page.evaluate(async (method) => {
       const instance = new window.Winkblue();
       let count = 0;

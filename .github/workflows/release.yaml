@@ -6,15 +6,88 @@ on:
       - 'v*'
 
 jobs:
-  release:
+  test:
+    if: github.event.created
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        # aka actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        # aka actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - name: Set the package version from the tag
+        run: |
+          npm version "$GITHUB_REF_NAME" --no-git-tag-version --allow-same-version
+          # Reject tags that npm normalizes to a different version.
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Use the canonical version tag v$version."
+            exit 1
+          fi
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        # aka pnpm/action-setup@v6.1.1
+        with:
+          version: 12
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: make build dist-dts
+      - run: node --test tests/build.test.mjs
+      - run: docker compose run --rm e2e
+      - run: npm pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        # aka actions/upload-artifact@v7.0.2
+        with:
+          name: npm-package
+          path: winkblue-*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        # aka actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        # aka actions/download-artifact@v8.0.2
+        with:
+          name: npm-package
+      - name: Publish to npm
+        run: npm publish ./winkblue-*.tgz --access public ${{ contains(github.ref_name, '-') && '--tag next' || '' }}
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        # aka actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-
-      - uses: oven-sh/setup-bun@v1
-
-      - run: bun x changelogithub
+          persist-credentials: false
+      - name: Create GitHub Release from commits
         env:
-          GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^ 2>/dev/null || true)
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          {
+            echo '## Changes'
+            echo
+            git log --no-merges --format="- %s ([%h]($url/commit/%H))" "${previous:+$previous..}HEAD"
+            if [[ -n "$previous" ]]; then
+              echo
+              echo "[Full changelog]($url/compare/$previous...$GITHUB_REF_NAME)"
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" --prerelease=${{ contains(github.ref_name, '-') }}

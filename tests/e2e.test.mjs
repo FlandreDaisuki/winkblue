@@ -202,17 +202,63 @@ test('runs each callback for overlapping selectors', async () => {
   assert.deepEqual(calls, ['first:one', 'second:one', 'third:one']);
 });
 
+for (const count of [1, 8]) {
+  test(`scans once per batch for the same selector (subscriptions: ${count})`, async () => {
+    const result = await page.evaluate(async (count) => {
+      const hits = '<span class="hit"></span>'.repeat(10000);
+      document.body.innerHTML = `<div hidden>${hits}</div>`;
+      let queries = 0;
+      document.querySelectorAll = new Proxy(document.querySelectorAll, {
+        apply(target, receiver, args) {
+          if (args[0] === '.hit') { queries++; }
+          return Reflect.apply(target, receiver, args);
+        },
+      });
+
+      let calls = 0;
+      /** @type {Promise<void>} */
+      const done = new Promise((resolve) => {
+        for (let i = 0; i < count; i++) {
+          window.winkblue.on('.hit', () => {
+            if (++calls === count * 10000) { resolve(); }
+          });
+        }
+      });
+      document.body.dataset.tick = 'start';
+      await done;
+      const firstScan = queries;
+      queries = 0;
+      for (let i = 0; i < 50; i++) {
+        document.body.dataset.tick = String(i);
+        await Promise.resolve();
+      }
+      await window.nextTask();
+      window.winkblue.off('.hit');
+      document.body.dataset.tick = 'stopped';
+      await window.nextTask();
+      return { firstScan, queries, calls };
+    }, count);
+    assert.deepEqual(result, { firstScan: 1, queries: 50, calls: count * 10000 });
+  });
+}
+
 test('gives a late subscription its own element history', async () => {
   const calls = await page.evaluate(async () => {
     window.watch('.target', 'first');
-    document.body.innerHTML = '<div id="one" class="target"></div>';
+    document.body.innerHTML = '<div id="one" class="target"></div><div id="two" class="target"></div>';
+    await window.nextTask();
+    const second = document.getElementById('two');
+    if (!second) { throw new Error('Missing #two.'); }
+    second.remove();
     await window.nextTask();
     window.watch('.target', 'late');
     document.body.setAttribute('data-change', 'yes');
     await window.nextTask();
+    document.body.append(second);
+    await window.nextTask();
     return window.calls;
   });
-  assert.deepEqual(calls, ['first:one', 'late:one']);
+  assert.deepEqual(calls, ['first:one', 'first:two', 'late:one', 'late:two']);
 });
 
 test('keeps separate instances independent', async () => {
@@ -260,12 +306,17 @@ test('off removes one callback or all callbacks for a selector', async () => {
     await Promise.resolve();
     window.winkblue.off('.target', first);
     await window.nextTask();
-    window.winkblue.off('.target');
     document.body.insertAdjacentHTML('beforeend', '<div id="two" class="target"></div>');
+    await window.nextTask();
+    window.winkblue.off('.target');
+    document.body.insertAdjacentHTML('beforeend', '<div id="three" class="target"></div>');
+    await window.nextTask();
+    window.winkblue.on('.target', first);
+    document.body.toggleAttribute('data-restart');
     await window.nextTask();
     return window.calls;
   });
-  assert.deepEqual(calls, ['second:one']);
+  assert.deepEqual(calls, ['second:one', 'second:two', 'first:one', 'first:two', 'first:three']);
 });
 
 test('reset stops all selectors and allows new subscriptions', async () => {

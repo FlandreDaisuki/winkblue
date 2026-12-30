@@ -2,7 +2,7 @@ export class Winkblue {
     static "new"(): Winkblue;
     /**
      * @private
-     * @type {Record<string, Set<{cb: Function; stop: () => void}>>}
+     * @type {Record<string, ReturnType<typeof observeSelector>>}
      */
     private _internal_selector_mem;
     /**

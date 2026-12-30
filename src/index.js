@@ -1,3 +1,31 @@
+/** @param {string} selector */
+function observeSelector(selector) {
+  /** @type {WeakMap<Element, number>} */
+  const lastSeen = new WeakMap();
+  const group = {
+    lastId: 0,
+    /** @type {Set<{id: number; cb: Function; enqueue: (el: Element) => void; stop: () => void}>} */
+    subscriptions: new Set(),
+    observer: new MutationObserver(() => {
+      const { lastId, subscriptions } = group;
+      const matches = document.querySelectorAll(selector);
+      const length = matches.length;
+      for (let i = 0; i < length; i++) {
+        const el = matches[i];
+        // Each scan covers all current subscriptions. Only newer IDs need this element again.
+        const seenThrough = lastSeen.get(el) ?? 0;
+        if (seenThrough === lastId) { continue; }
+        lastSeen.set(el, lastId);
+        for (const sub of subscriptions) {
+          if (sub.id > seenThrough) { sub.enqueue(el); }
+        }
+      }
+    }),
+  };
+  group.observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
+  return group;
+}
+
 export class Winkblue {
   static new() {
     return new Winkblue();
@@ -6,7 +34,7 @@ export class Winkblue {
   constructor() {
     /**
      * @private
-     * @type {Record<string, Set<{cb: Function; stop: () => void}>>}
+     * @type {Record<string, ReturnType<typeof observeSelector>>}
      */
     this._internal_selector_mem = Object.create(null);
   }
@@ -16,7 +44,7 @@ export class Winkblue {
    * @param {(el: Element) => any} cb
    */
   on(selector, cb) {
-    const visitedElSet = new WeakSet();
+    const group = this._internal_selector_mem[selector] ??= observeSelector(selector);
     /** @type {(Element | undefined)[]} */
     let pendingEls = [];
     let queueHead = 0;
@@ -55,25 +83,15 @@ export class Winkblue {
       }
     };
 
-    const mo = new MutationObserver(() => {
-      for (const el of document.querySelectorAll(selector)) {
-        if (visitedElSet.has(el)) { continue; }
-        visitedElSet.add(el);
-        pendingEls.push(el);
-      }
-
-      if (active && timer === undefined && queueHead < pendingEls.length) {
-        timer = setTimeout(flush, 0);
-      }
-    });
-    mo.observe(document.documentElement, { childList: true, subtree: true, attributes: true });
-
-    if (!this._internal_selector_mem[selector]) { this._internal_selector_mem[selector] = new Set(); }
-    this._internal_selector_mem[selector].add({
+    group.subscriptions.add({
+      id: ++group.lastId,
       cb,
+      enqueue: (el) => {
+        pendingEls.push(el);
+        if (timer === undefined) { timer = setTimeout(flush, 0); }
+      },
       stop: () => {
         active = false;
-        mo.disconnect();
         clearTimeout(timer);
         timer = undefined;
         pendingEls.length = 0;
@@ -87,32 +105,25 @@ export class Winkblue {
    * @param {(el: Element) => any} [cb]
    */
   off(selector, cb) {
-    const rSet = this._internal_selector_mem[selector];
-    if (!rSet) { return; }
+    const group = this._internal_selector_mem[selector];
+    if (!group) { return; }
 
-    if (cb) {
-      const found = Array.from(rSet).find((r) => r.cb === cb);
-      if (!found) { return; }
-
-      found.stop();
-      rSet.delete(found);
+    for (const sub of group.subscriptions) {
+      if (cb && sub.cb !== cb) { continue; }
+      sub.stop();
+      group.subscriptions.delete(sub);
+      if (cb) { break; }
     }
-    else {
-      for (const r of rSet) {
-        r.stop();
-        rSet.delete(r);
-      }
+    if (group.subscriptions.size === 0) {
+      group.observer.disconnect();
+      delete this._internal_selector_mem[selector];
     }
   }
 
   reset() {
     for (const selector of Object.keys(this._internal_selector_mem)) {
-      const rSet = this._internal_selector_mem[selector];
-      for (const r of rSet) {
-        r.stop();
-      }
+      this.off(selector);
     }
-    this._internal_selector_mem = Object.create(null);
   }
 }
 

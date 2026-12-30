@@ -5,10 +5,6 @@ export class Winkblue {
      * @type {Record<string, Set<{cb: Function; stop: () => void}>>}
      */
     private _internal_selector_mem;
-    option: {
-        /** triggers callback if the element had been removed then attached back on document */
-        forgetHiddenElement: boolean;
-    };
     /**
      * @param {string} selector
      * @param {(el: Element) => any} cb

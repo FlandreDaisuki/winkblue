@@ -64,13 +64,36 @@ winkblue.off('.dynamic-load-components');
 winkblue.reset();
 ```
 
-### options
+### Callback execution
 
-```js
-// triggers callback if the element had been removed then attached back on document
-// default: false
-winkblue.options.forgetHiddenElement = true;
-```
+Each call to `on()` creates a subscription.
+Each subscription calls its callback at most once for each matching element.
+This rule also applies if you reinsert the element or restore a matching class.
+
+Callbacks run asynchronously. Each subscription keeps callback order.
+
+Each subscription uses one queue and at most one pending timer.
+Each batch checks a 4 ms time budget after each callback.
+The next batch uses a new timer.
+Callbacks in a batch share one task.
+Microtasks queued by a callback run after the batch returns.
+A running callback must finish before another task can start.
+Split long synchronous work into smaller tasks.
+
+The library does not wait for promises returned by callbacks.
+Asynchronous callback work can overlap.
+Synchronous callback errors are reported through
+[`reportError()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/reportError).
+Later callbacks can still run.
+
+`off()` cancels pending callbacks for the removed subscriptions.
+`reset()` cancels all pending callbacks for that instance.
+Both methods release queued element references.
+A callback already running must finish.
+
+The queue has no fixed entry limit.
+Large bursts can retain many elements until their callbacks run or are cancelled.
+A future limit needs an explicit overflow rule.
 
 ## Why?
 
@@ -78,18 +101,13 @@ winkblue.options.forgetHiddenElement = true;
 2. sentinel-js can not trigger multiple times if multiple selectors match the same element.
 3. sentinel-js can not work with multiple instances.
 
-## Limitation
-
-1. if you reuse the same element instance, the callback will not be triggered unless you set `options.forgetHiddenElement` to `true`
-
 ## Playground
 
 1. [simple usage](https://flandredaisuki.github.io/winkblue/play/simple)
 2. [hidden elements](https://flandredaisuki.github.io/winkblue/play/hidden)
 3. [fizzbuzz](https://flandredaisuki.github.io/winkblue/play/fizzbuzz)
 4. [multiple instance](https://flandredaisuki.github.io/winkblue/play/multi-instance)
-5. [blink](https://flandredaisuki.github.io/winkblue/play/blink)
-6. [scattergun](https://flandredaisuki.github.io/winkblue/play/scattergun)
+5. [scattergun](https://flandredaisuki.github.io/winkblue/play/scattergun)
 
 ## Local browser tests
 

@@ -142,7 +142,7 @@ test('keeps callback execution asynchronous', async () => {
   assert.deepEqual(result, { afterAppend: 0, afterObserver: 0, phases: ['timer'] });
 });
 
-test('deduplicates a reused element by default', async () => {
+test('deduplicates a reinserted element', async () => {
   const calls = await page.evaluate(async () => {
     window.watch('.target', 'found');
     const element = document.createElement('div');
@@ -159,27 +159,8 @@ test('deduplicates a reused element by default', async () => {
   assert.deepEqual(calls, ['found:reused']);
 });
 
-test('repeats after an absent snapshot in forget mode', async () => {
+test('deduplicates an element when its attributes match again', async () => {
   const calls = await page.evaluate(async () => {
-    window.winkblue.option.forgetHiddenElement = true;
-    window.watch('.target', 'found');
-    const element = document.createElement('div');
-    element.id = 'reused';
-    element.className = 'target';
-    document.body.append(element);
-    await window.nextTask();
-    element.remove();
-    await window.nextTask();
-    document.body.append(element);
-    await window.nextTask();
-    return window.calls;
-  });
-  assert.deepEqual(calls, ['found:reused', 'found:reused']);
-});
-
-test('forgets an element when its attributes stop matching', async () => {
-  const calls = await page.evaluate(async () => {
-    window.winkblue.option.forgetHiddenElement = true;
     window.watch('.target', 'found');
     document.body.innerHTML = '<div id="changed" class="target"></div>';
     await window.nextTask();
@@ -191,35 +172,11 @@ test('forgets an element when its attributes stop matching', async () => {
     await window.nextTask();
     return window.calls;
   });
-  assert.deepEqual(calls, ['found:changed', 'found:changed']);
-});
-
-test('applies forget option changes to an active subscription', async () => {
-  const calls = await page.evaluate(async () => {
-    window.watch('.target', 'found');
-    const element = document.createElement('div');
-    element.id = 'reused';
-    element.className = 'target';
-    document.body.append(element);
-    await window.nextTask();
-    element.remove();
-    window.winkblue.option.forgetHiddenElement = true;
-    await window.nextTask();
-    document.body.append(element);
-    await window.nextTask();
-    window.winkblue.option.forgetHiddenElement = false;
-    element.remove();
-    await window.nextTask();
-    document.body.append(element);
-    await window.nextTask();
-    return window.calls;
-  });
-  assert.deepEqual(calls, ['found:reused', 'found:reused']);
+  assert.deepEqual(calls, ['found:changed']);
 });
 
 test('deduplicates removal and insertion in the same mutation batch', async () => {
   const calls = await page.evaluate(async () => {
-    window.winkblue.option.forgetHiddenElement = true;
     window.watch('.target', 'found');
     document.body.innerHTML = '<div id="reused" class="target"></div>';
     await window.nextTask();
@@ -365,15 +322,14 @@ test('keeps 100001 matching elements deduplicated on later mutations', async (t)
   assert.equal(count, 100001);
 });
 
-async function createMemoryProbe(forgetHiddenElement = false) {
-  await page.evaluate((forgetHiddenElement) => {
+async function createMemoryProbe() {
+  await page.evaluate(() => {
     window.memoryRefs = [];
     window.memoryCalls = 0;
     if (!window.memoryInstance) {
       window.memoryInstance = new window.Winkblue();
       window.memoryInstance.on('.memory-node', () => { window.memoryCalls++; });
     }
-    window.memoryInstance.option.forgetHiddenElement = forgetHiddenElement;
     const root = document.createElement('div');
     root.id = 'memory-root';
     for (let i = 0; i < 256; i++) {
@@ -383,7 +339,7 @@ async function createMemoryProbe(forgetHiddenElement = false) {
       root.append(element);
     }
     document.body.append(root);
-  }, forgetHiddenElement);
+  });
   await page.waitForFunction(() => window.memoryCalls === 256);
   await page.evaluate(async () => {
     const root = document.getElementById('memory-root');
@@ -415,16 +371,14 @@ test('reset releases removed elements after full garbage collection', async (t) 
   assert.equal(afterReset, 0);
 });
 
-for (const forgetHiddenElement of [false, true]) {
-  test(`an active subscription permits collection of removed elements (forgetHiddenElement=${forgetHiddenElement})`, async (t) => {
-    for (let cycle = 1; cycle <= 3; cycle++) {
-      await createMemoryProbe(forgetHiddenElement);
-      const retained = await countRetainedElements();
-      t.diagnostic(`Cycle ${cycle}: retained detached elements after full GC: ${retained}`);
-      assert.equal(retained, 0);
-    }
-  });
-}
+test('an active subscription permits collection of removed elements', async (t) => {
+  for (let cycle = 1; cycle <= 3; cycle++) {
+    await createMemoryProbe();
+    const retained = await countRetainedElements();
+    t.diagnostic(`Cycle ${cycle}: retained detached elements after full GC: ${retained}`);
+    assert.equal(retained, 0);
+  }
+});
 
 test('callback queue uses one pending timer and keeps callback order', async () => {
   const result = await page.evaluate(async () => {

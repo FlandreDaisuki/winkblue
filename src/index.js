@@ -9,11 +9,6 @@ export class Winkblue {
      * @type {Record<string, Set<{cb: Function; stop: () => void}>>}
      */
     this._internal_selector_mem = Object.create(null);
-
-    this.option = {
-      /** triggers callback if the element had been removed then attached back on document */
-      forgetHiddenElement: false,
-    };
   }
 
   /**
@@ -21,7 +16,7 @@ export class Winkblue {
    * @param {(el: Element) => any} cb
    */
   on(selector, cb) {
-    let visitedElSet = new WeakSet();
+    const visitedElSet = new WeakSet();
     /** @type {(Element | undefined)[]} */
     let pendingEls = [];
     let queueHead = 0;
@@ -61,18 +56,12 @@ export class Winkblue {
     };
 
     const mo = new MutationObserver(() => {
-      const visitingEls = document.querySelectorAll(selector);
-
-      for (const el of visitingEls) {
-        if (el && !visitedElSet.has(el)) {
-          visitedElSet.add(el);
-          pendingEls.push(el);
-        }
+      for (const el of document.querySelectorAll(selector)) {
+        if (visitedElSet.has(el)) { continue; }
+        visitedElSet.add(el);
+        pendingEls.push(el);
       }
 
-      if (this.option.forgetHiddenElement) {
-        visitedElSet = new WeakSet(visitingEls);
-      }
       if (active && timer === undefined && queueHead < pendingEls.length) {
         timer = setTimeout(flush, 0);
       }
